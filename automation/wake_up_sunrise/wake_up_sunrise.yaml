@@ -1,0 +1,195 @@
+blueprint:
+  name: Wake-Up Sunrise
+  description: >
+    Fades one or more lights up from a dim, warm glow to bright, cooler light
+    over a set time, like a sunrise, and starts a Music Assistant playlist on
+    one or more speakers. Start it from any trigger(s), such as a spoken
+    sentence, a phone alarm or a time.
+  domain: automation
+  author: HairingX
+  homeassistant:
+    min_version: 2026.10.0
+  source_url: https://github.com/HairingX/ha_blueprints/blob/main/automation/wake_up_sunrise/wake_up_sunrise.yaml
+  input:
+    wake_triggers:
+      name: Triggers
+      description: >
+        One or more triggers that start the sunrise, e.g. a Sentence trigger
+        ("væk børnene"), a phone alarm sensor or a time.
+      selector:
+        trigger: {}
+    lights:
+      name: Lights
+      description: The lights that fade up.
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    fade_minutes:
+      name: Fade time
+      description: How long the lights take to go from dim to full.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          unit_of_measurement: min
+          mode: slider
+    start_kelvin:
+      name: Start colour temperature
+      description: The warm colour the lights start at.
+      default: 2000
+      selector:
+        color_temp:
+          unit: kelvin
+          min: 2000
+          max: 6500
+    end_kelvin:
+      name: End colour temperature
+      description: The cooler colour the lights end at.
+      default: 4000
+      selector:
+        color_temp:
+          unit: kelvin
+          min: 2000
+          max: 6500
+    music:
+      name: Music
+      icon: mdi:music
+      input:
+        speakers:
+          name: Speakers (optional)
+          description: Music Assistant players that play the playlist. Leave empty for no music.
+          default: []
+          selector:
+            entity:
+              domain: media_player
+              integration: music_assistant
+              multiple: true
+        playlist:
+          name: Playlist
+          description: >
+            The playlist's Music Assistant URI (from the "Music Assistant: Get
+            library items" action) or its exact name.
+          default: ""
+          selector:
+            text: {}
+        volume_pct:
+          name: Volume
+          description: The volume the speakers are set to before the music starts.
+          default: 15
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+    advanced:
+      name: Advanced
+      icon: mdi:cog
+      collapsed: true
+      input:
+        start_brightness_pct:
+          name: Start brightness
+          description: The brightness lights that are off start at.
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        end_brightness_pct:
+          name: End brightness
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        response:
+          name: Assist response
+          description: >
+            What Assist says when a Sentence trigger started the sunrise.
+            Leave empty for Assist's own reply.
+          default: ""
+          selector:
+            text: {}
+
+triggers:
+  - triggers: !input wake_triggers
+
+conditions: []
+
+actions:
+  - variables:
+      lights: !input lights
+      fade_minutes: !input fade_minutes
+      start_kelvin: !input start_kelvin
+      end_kelvin: !input end_kelvin
+      speakers: !input speakers
+      playlist: !input playlist
+      volume_pct: !input volume_pct
+      start_brightness_pct: !input start_brightness_pct
+      end_brightness_pct: !input end_brightness_pct
+      response: !input response
+      # Only lights that are off start from the dim, warm glow; lights that
+      # are already on fade from where they are.
+      lights_off: >
+        {{ expand(lights) | selectattr('state', 'eq', 'off')
+           | map(attribute='entity_id') | list }}
+      play_music: "{{ speakers | length > 0 and playlist | length > 0 }}"
+  - if:
+      - condition: template
+        value_template: "{{ response | length > 0 }}"
+    then:
+      - set_conversation_response: "{{ response }}"
+  - if:
+      - condition: template
+        value_template: "{{ lights_off | length > 0 }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights_off }}"
+        data:
+          brightness_pct: "{{ start_brightness_pct }}"
+          color_temp_kelvin: "{{ start_kelvin }}"
+          transition: 0
+      # Give the lights time to settle at the start state, so the fade
+      # starts from there and not from their last on state.
+      - delay:
+          seconds: 2
+  # Brightness is sent with the transition, as Hue lights may ignore a
+  # transition without it.
+  - action: light.turn_on
+    target:
+      entity_id: "{{ lights }}"
+    data:
+      brightness_pct: "{{ end_brightness_pct }}"
+      color_temp_kelvin: "{{ end_kelvin }}"
+      transition: "{{ fade_minutes * 60 }}"
+  - if:
+      - condition: template
+        value_template: "{{ play_music }}"
+    then:
+      - action: media_player.volume_set
+        target:
+          entity_id: "{{ speakers }}"
+        data:
+          volume_level: "{{ volume_pct / 100 }}"
+      - action: music_assistant.play_media
+        target:
+          entity_id: "{{ speakers }}"
+        data:
+          media_id: "{{ playlist }}"
+          media_type: playlist
+          enqueue: replace
+
+# Saying the sentence again during the fade does not restart it from dim.
+mode: single
+max_exceeded: silent
