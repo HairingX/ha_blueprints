@@ -10,6 +10,7 @@ Home Assistant blueprints. Each blueprint lives in its own folder under its doma
 | [Alarm Speaker](automation/alarm_speaker/) | Play a sound on a speaker, over and over, while the alarm is on |
 | [Curtain Toggle Control](automation/curtain_toggle_control/) | Toggle one or more curtains from any trigger(s): stop if moving, open if closed, otherwise close |
 | [Single Button Advanced Light Switch](automation/single_button_advanced_light_switch/) | Press a button to switch a light on/off, hold it to dim up or down |
+| [Wake-Up Sunrise](automation/wake_up_sunrise/) | Fade lights up like a sunrise and start a Music Assistant playlist |
 
 ## Import
 
