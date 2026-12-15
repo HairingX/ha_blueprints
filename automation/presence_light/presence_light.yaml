@@ -1,0 +1,774 @@
+blueprint:
+  name: Presence Light
+  description: >
+    Turns a light on when somebody comes into a dark room, and off again when
+    the room has been empty for a while. A wall switch that controls the light
+    directly always wins: after a press the light is left alone for a while.
+    Other automations can pause the room, keep the light on, or ask for a dim
+    light. Inspired by Blackshome's Sensor Light.
+  domain: automation
+  author: HairingX
+  homeassistant:
+    min_version: 2026.10.0
+  source_url: https://github.com/HairingX/ha_blueprints/blob/main/automation/presence_light/presence_light.yaml
+  input:
+    presence_sensors:
+      name: Presence sensors
+      description: >
+        Motion or presence sensors. The room is empty when all of them are off.
+      selector:
+        entity:
+          domain:
+            - binary_sensor
+            - schedule
+          multiple: true
+    light:
+      name: Light
+      description: One light. Use a light group helper for several lights.
+      selector:
+        entity:
+          domain: light
+    lock_timer:
+      name: Lock timer
+      description: >
+        A timer helper that only this automation uses, one per room. Turn on
+        "Restore", so it survives a restart of Home Assistant. Active: switched by
+        hand, the light is left alone. Paused: turned off on purpose, the light
+        stays off until somebody comes into the empty room. Idle: the sensors decide.
+      selector:
+        entity:
+          domain: timer
+    empty_delay:
+      name: Turn off after
+      description: How long the room must be empty before the light turns off.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 0.5
+          unit_of_measurement: min
+          mode: box
+    brightness:
+      name: Brightness
+      description: Brightness when somebody comes into the room.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: slider
+
+    wall_switch_section:
+      name: Wall switch
+      icon: mdi:light-switch
+      collapsed: true
+      input:
+        lock_time:
+          name: Lock time
+          description: >
+            How long the light is left alone after it was switched by hand, on
+            the wall or in Home Assistant. A new press starts the time again.
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 240
+              step: 1
+              unit_of_measurement: min
+              mode: box
+        wall_switches:
+          name: Wall switch inputs (recommended)
+          description: >
+            The input entities of the wall switch. They are only listened to, and
+            never switch the light. Without them, dimming on the wall is not seen,
+            and neither is a switch that works through another automation.
+          default: []
+          selector:
+            entity:
+              domain:
+                - binary_sensor
+                - event
+              multiple: true
+        only_wall_switches:
+          name: Only the wall switch inputs count as a press
+          description: >
+            Normally a change of the light that nobody in Home Assistant made counts
+            as a press. Turn this on when such changes also come from elsewhere, for
+            example Hue scenes or the Hue app. A person who uses Home Assistant
+            always counts.
+          default: false
+          selector:
+            boolean: {}
+
+    darkness_section:
+      name: Darkness
+      icon: mdi:theme-light-dark
+      collapsed: true
+      input:
+        lux_sensor:
+          name: Light sensor (optional)
+          description: >
+            Without a light sensor the room counts as dark, unless the sun is
+            used below. The same happens while the light sensor is unavailable.
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              device_class: illuminance
+        dark_below:
+          name: Dark below
+          description: The room is dark when the light sensor is below this value.
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 1000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
+        bright_above:
+          name: Daylight above
+          description: >
+            Only used to turn the dim light off in the morning. Must be well above
+            what the sensor shows at night with the light on, or the light will
+            turn itself off and on.
+          default: 200
+          selector:
+            number:
+              min: 1
+              max: 10000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
+        dark_by_sun:
+          name: Use the sun
+          description: >
+            Use the height of the sun when there is no light sensor, or while the
+            light sensor is unavailable.
+          default: false
+          selector:
+            boolean: {}
+        sun_below:
+          name: Dark when the sun is below
+          default: 0
+          selector:
+            number:
+              min: -18
+              max: 30
+              step: 0.5
+              unit_of_measurement: "°"
+              mode: box
+
+    daylight_section:
+      name: Brightness that follows the daylight
+      icon: mdi:brightness-auto
+      collapsed: true
+      input:
+        daylight_sensor:
+          name: Daylight sensor (optional)
+          description: >
+            A light sensor that the light does not shine on, for example outdoors.
+            The brightness is chosen when the light turns on. Replaces
+            "Brightness" while the sensor is available.
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              device_class: illuminance
+        daylight_low:
+          name: Low daylight
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 100000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
+        daylight_low_brightness:
+          name: Brightness at low daylight
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        daylight_high:
+          name: High daylight
+          default: 80
+          selector:
+            number:
+              min: 0
+              max: 100000
+              step: 1
+              unit_of_measurement: lx
+              mode: box
+        daylight_high_brightness:
+          name: Brightness at high daylight
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    colour_section:
+      name: Colour temperature
+      icon: mdi:palette
+      collapsed: true
+      input:
+        use_colour_temperature:
+          name: Set the colour temperature
+          default: false
+          selector:
+            boolean: {}
+        colour_temperature:
+          name: Colour temperature
+          default: 3000
+          selector:
+            color_temp:
+              unit: kelvin
+              min: 1800
+              max: 6500
+
+    modes_section:
+      name: Control from other automations
+      icon: mdi:toggle-switch-outline
+      collapsed: true
+      description: >
+        Helpers that change how the room works while any of them is on. If several
+        are on, the first one below wins. A press on the wall switch wins over all.
+      input:
+        pause_when:
+          name: Pause
+          description: The light is left alone, for example while somebody sleeps in the room.
+          default: []
+          selector:
+            entity: &helpers
+              domain:
+                - input_boolean
+                - binary_sensor
+                - schedule
+              multiple: true
+        always_on_when:
+          name: Always on
+          description: The light stays on, also by day and in an empty room.
+          default: []
+          selector:
+            entity: *helpers
+        always_on_brightness:
+          name: Always on - brightness
+          default: 100
+          selector:
+            number: &percent
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        dim_when:
+          name: Dim light
+          description: >
+            While it is dark, the light is dim in an empty room and brighter when
+            somebody is there, for example when there are guests.
+          default: []
+          selector:
+            entity: *helpers
+        dim_brightness:
+          name: Dim light - empty room
+          default: 5
+          selector:
+            number: *percent
+        dim_presence_brightness:
+          name: Dim light - somebody is there
+          default: 20
+          selector:
+            number: *percent
+
+# One event at a time and in order, so a command to the light is never cut off
+# and a press is never overtaken by a sensor.
+mode: queued
+max: 20
+
+triggers:
+  - trigger: state
+    id: presence
+    entity_id: !input presence_sensors
+    from: "off"
+    to: "on"
+  - trigger: state
+    id: room_empty
+    entity_id: !input presence_sensors
+    to: "off"
+    for:
+      minutes: !input empty_delay
+  - trigger: state
+    id: light_switched
+    entity_id: !input light
+    from: "off"
+    to: "on"
+  - trigger: state
+    id: light_switched
+    entity_id: !input light
+    from: "on"
+    to: "off"
+  - trigger: state
+    id: light_adjusted
+    entity_id: !input light
+    attribute: brightness
+  - trigger: state
+    id: wall_switch
+    entity_id: !input wall_switches
+    not_from:
+      - unavailable
+    not_to:
+      - unavailable
+      - unknown
+  - trigger: state
+    id: lock_ended
+    entity_id: !input lock_timer
+    from: active
+    to: idle
+  - trigger: state
+    id: handed_back
+    entity_id: !input lock_timer
+    from: paused
+    to: idle
+  - trigger: numeric_state
+    id: dark
+    entity_id: !input lux_sensor
+    below: !input dark_below
+  - trigger: numeric_state
+    id: dark
+    enabled: !input dark_by_sun
+    entity_id: sun.sun
+    attribute: elevation
+    below: !input sun_below
+  - trigger: numeric_state
+    id: daylight
+    entity_id: !input lux_sensor
+    above: !input bright_above
+    for:
+      minutes: 5
+    note: A short flash of sunlight must not turn the dim light off.
+  - trigger: numeric_state
+    id: daylight
+    enabled: !input dark_by_sun
+    entity_id: sun.sun
+    attribute: elevation
+    above: !input sun_below
+  - trigger: state
+    id: pause_ended
+    entity_id: !input pause_when
+    to: "off"
+  - trigger: state
+    id: mode_changed
+    entity_id: !input always_on_when
+    to:
+      - "on"
+      - "off"
+  - trigger: state
+    id: mode_changed
+    entity_id: !input dim_when
+    to:
+      - "on"
+      - "off"
+  - trigger: state
+    id: light_back
+    entity_id: !input light
+    from:
+      - unavailable
+      - unknown
+    to:
+      - "on"
+      - "off"
+  - trigger: homeassistant
+    id: restarted
+    event: start
+  - trigger: template
+    id: still_empty
+    value_template: >
+      {% set ns = namespace(empty=is_state(watched_light, 'on')) %}
+      {% for sensor in watched_sensors
+         if not is_state(sensor, 'off')
+            or (now() - states[sensor].last_changed).total_seconds() < watched_delay * 60 %}
+        {% set ns.empty = false %}
+      {% endfor %}
+      {{ ns.empty }}
+    note: >
+      The countdown of "room_empty" is lost when the automation is saved or Home
+      Assistant restarts. This looks at the room once a minute instead.
+
+trigger_variables:
+  watched_light: !input light
+  watched_sensors: !input presence_sensors
+  watched_delay: !input empty_delay
+
+variables:
+  only_wall_switches: !input only_wall_switches
+  sensors_at_trigger: !input presence_sensors
+  # Worked out here and not in a step, as it must be done at the moment of the change.
+  # A change made by an automation carries the context of that run. Within 5 seconds
+  # of a command, Home Assistant gives the same context to a press.
+  changed_by: >
+    {% if trigger.id | default('') != 'light_switched' %}
+      nobody
+    {% else %}
+      {% set change, before = trigger.to_state.context, trigger.from_state %}
+      {% set others = (states.automation | rejectattr('entity_id', 'eq', this.entity_id)
+                       | map(attribute='context.id') | list)
+                      + (states.script | map(attribute='context.id') | list) %}
+      {% set same_command = change.id == before.context.id %}
+      {% set just_switched = (trigger.to_state.last_changed - before.last_changed).total_seconds() < 5 %}
+      {% set nobody_here = sensors_at_trigger | reject('is_state', 'off') | list | count == 0 %}
+      {% if change.id in others %}
+        another automation
+      {% elif change.user_id is not none %}
+        hand
+      {% elif not only_wall_switches and same_command
+              and (just_switched or (change.id == this.context.id and not nobody_here)) %}
+        hand
+      {% elif change.id == this.context.id %}
+        this automation
+      {% elif only_wall_switches or change.parent_id is not none %}
+        automation
+      {% else %}
+        hand
+      {% endif %}
+    {% endif %}
+
+conditions:
+  - condition: or
+    conditions:
+      - condition: not
+        conditions:
+          - condition: trigger
+            id:
+              - light_switched
+              - light_adjusted
+              - wall_switch
+              - still_empty
+      - alias: The light was switched by hand, or turned off by an automation
+        condition: and
+        conditions:
+          - condition: trigger
+            id: light_switched
+          - condition: template
+            value_template: "{{ changed_by == 'hand' or trigger.to_state.state == 'off' }}"
+      - alias: A person changed the brightness in Home Assistant
+        condition: and
+        conditions:
+          - condition: trigger
+            id: light_adjusted
+          - condition: template
+            value_template: >
+              {% set change = trigger.to_state.context %}
+              {{ change.user_id is not none and change.parent_id is none
+                 and change.id not in (states.script | map(attribute='context.id') | list) }}
+      - alias: A wall switch was pressed, and did not just come back online
+        condition: and
+        conditions:
+          - condition: trigger
+            id: wall_switch
+          - condition: template
+            note: An event entity is unknown until its first press.
+            value_template: >
+              {{ trigger.from_state.state != 'unknown' or trigger.entity_id.startswith('event.') }}
+      - alias: The light was already on when the automation was loaded
+        condition: and
+        conditions:
+          - condition: trigger
+            id: still_empty
+          - condition: template
+            note: >
+              Any other light in an empty room was turned on by another automation,
+              which may have a reason. After a restart the light gets 5 minutes to connect,
+              and that change has no parent.
+            value_template: >
+              {% set now_light = states[watched_light] %}
+              {% set after_loading = (now_light.last_changed
+                                      - states[this.entity_id].last_changed).total_seconds() %}
+              {{ after_loading < (5 * 60 if now_light.context.parent_id is none else 0) }}
+
+actions:
+  - alias: Settings
+    variables:
+      presence_sensors: !input presence_sensors
+      light: !input light
+      lock_timer: !input lock_timer
+      empty_delay: !input empty_delay
+      lock_time: !input lock_time
+      brightness: !input brightness
+      lux_sensor: !input lux_sensor
+      dark_below: !input dark_below
+      bright_above: !input bright_above
+      dark_by_sun: !input dark_by_sun
+      sun_below: !input sun_below
+      daylight_sensor: !input daylight_sensor
+      daylight_low: !input daylight_low
+      daylight_low_brightness: !input daylight_low_brightness
+      daylight_high: !input daylight_high
+      daylight_high_brightness: !input daylight_high_brightness
+      use_colour_temperature: !input use_colour_temperature
+      colour_temperature: !input colour_temperature
+      pause_when: !input pause_when
+      always_on_when: !input always_on_when
+      always_on_brightness: !input always_on_brightness
+      dim_when: !input dim_when
+      dim_brightness: !input dim_brightness
+      dim_presence_brightness: !input dim_presence_brightness
+      reaction_time: 10
+      attempts: 2
+      brightness_tolerance: 2
+    note: >
+      reaction_time: seconds the light has to react to a command.
+      attempts: how often a command is sent before it is reported as failed.
+      brightness_tolerance: difference in percent that counts as the same brightness.
+
+  - alias: A press locks the light as it is
+    if:
+      - condition: or
+        conditions:
+          - condition: trigger
+            id:
+              - wall_switch
+              - light_adjusted
+          - condition: template
+            value_template: "{{ changed_by == 'hand' }}"
+    then:
+      - action: timer.start
+        target:
+          entity_id: !input lock_timer
+        data:
+          duration: "{{ lock_time * 60 }}"
+      - stop: The wall switch decides
+
+  - alias: Leave the light alone
+    if:
+      - condition: or
+        conditions:
+          - alias: Locked by a press
+            condition: state
+            entity_id: !input lock_timer
+            state: active
+          - alias: Paused by a helper
+            condition: template
+            value_template: "{{ pause_when | select('is_state', 'on') | list | count > 0 }}"
+          - alias: The light does not answer
+            condition: template
+            value_template: "{{ states(light) not in ['on', 'off'] }}"
+    then:
+      - stop: The light is locked, paused or unavailable
+
+  - alias: Look at the room
+    variables:
+      reason: "{{ trigger.id | default('') }}"
+      light_on: "{{ is_state(light, 'on') }}"
+      arrived: >
+        {% set ns = namespace(first=true) %}
+        {% if reason == 'presence' %}
+          {% for sensor in presence_sensors if sensor != trigger.entity_id and is_state(sensor, 'on')
+             and states[sensor].last_changed < trigger.to_state.last_changed %}
+            {% set ns.first = false %}
+          {% endfor %}
+        {% endif %}
+        {{ reason == 'presence' and ns.first }}
+      somebody: "{{ reason == 'presence' or presence_sensors | select('is_state', 'on') | list | count > 0 }}"
+      all_off: "{{ presence_sensors | reject('is_state', 'off') | list | count == 0 }}"
+      empty: >
+        {% set ns = namespace(empty=all_off) %}
+        {% for sensor in presence_sensors if all_off
+           and (now() - states[sensor].last_changed).total_seconds() < empty_delay * 60 - 1 %}
+          {% set ns.empty = false %}
+        {% endfor %}
+        {{ ns.empty }}
+      dark: >
+        {% set lux = states(lux_sensor) | float(none) if lux_sensor else none %}
+        {% set sun = state_attr('sun.sun', 'elevation') if dark_by_sun else none %}
+        {% if lux is not none %}
+          {{ lux < (bright_above if light_on else dark_below) }}
+        {% elif sun is not none %}
+          {{ sun < sun_below }}
+        {% elif lux_sensor %}
+          {{ arrived or light_on }}
+        {% else %}
+          true
+        {% endif %}
+      always_wanted: "{{ always_on_when | select('is_state', 'on') | list | count > 0 }}"
+      dim_wanted: "{{ dim_when | select('is_state', 'on') | list | count > 0 }}"
+      mode: "{{ 'always_on' if always_wanted else 'dim' if dim_wanted and dark else 'normal' }}"
+      normal_brightness: >
+        {% set lux = states(daylight_sensor) | float(none) if daylight_sensor else none %}
+        {% if lux is none or daylight_low == daylight_high %}
+          {{ brightness }}
+        {% else %}
+          {% set share = [0, [1, (lux - daylight_low) / (daylight_high - daylight_low)] | min] | max %}
+          {{ (daylight_low_brightness
+              + share * (daylight_high_brightness - daylight_low_brightness)) | round | int }}
+        {% endif %}
+    note: >
+      dark: while the light sensor is silent, only somebody who comes in gets light.
+      It must not turn on in daylight just because the sensor lost its connection.
+
+  - alias: Was the light turned off on purpose?
+    note: >
+      Either by another automation while somebody was there, or by a press or during
+      a pause that has just ended. It does not count when somebody came in just as
+      the light went off in an empty room, unless another automation surely did it.
+    variables:
+      off_on_purpose: >
+        {% if light_on %}
+          false
+        {% elif reason in ['lock_ended', 'pause_ended'] %}
+          {{ not all_off and not always_wanted }}
+        {% elif reason == 'light_switched' %}
+          {% set ns = namespace(settled=false) %}
+          {% for sensor in presence_sensors if not is_state(sensor, 'off')
+             and (not is_state(sensor, 'on')
+                  or changed_by == 'another automation'
+                  or (trigger.to_state.last_changed - states[sensor].last_changed).total_seconds() > reaction_time) %}
+            {% set ns.settled = true %}
+          {% endfor %}
+          {{ ns.settled or (all_off and (always_wanted or dim_wanted)
+                             and changed_by != 'this automation') }}
+        {% else %}
+          false
+        {% endif %}
+  - alias: Then it stays off until somebody comes into the empty room
+    if:
+      - condition: template
+        value_template: "{{ off_on_purpose }}"
+    then:
+      - if:
+          - condition: state
+            entity_id: !input lock_timer
+            state: idle
+        then:
+          - action: timer.start
+            target:
+              entity_id: !input lock_timer
+            data:
+              duration: "{{ lock_time * 60 }}"
+          - action: timer.pause
+            target:
+              entity_id: !input lock_timer
+      - stop: Turned off on purpose
+
+  - alias: A new arrival, a new request or the end of a pause ends that
+    if:
+      - condition: state
+        entity_id: !input lock_timer
+        state: paused
+      - condition: template
+        value_template: "{{ arrived or reason == 'pause_ended' or (reason == 'mode_changed' and trigger.to_state.state == 'on') }}"
+    then:
+      - action: timer.cancel
+        target:
+          entity_id: !input lock_timer
+
+  - alias: Decide what the light should be
+    note: A brightness in percent, 0 for off, or "keep" to leave the light as it is.
+    variables:
+      stay_off: "{{ is_state(lock_timer, 'paused') and not light_on }}"
+      target: >
+        {% if stay_off %}
+          keep
+        {% elif mode == 'always_on' %}
+          {{ always_on_brightness }}
+        {% elif mode == 'dim' and somebody %}
+          {{ dim_presence_brightness if not light_on or arrived or reason == 'mode_changed' else 'keep' }}
+        {% elif mode == 'dim' %}
+          {{ dim_brightness if not light_on or empty else 'keep' }}
+        {% elif somebody %}
+          {{ normal_brightness if (dark and not light_on) or (light_on and reason == 'mode_changed') else 'keep' }}
+        {% elif empty and light_on and (
+              reason in ['room_empty', 'still_empty', 'lock_ended', 'pause_ended', 'mode_changed',
+                         'restarted', 'light_back']
+              or (reason == 'daylight' and dim_wanted)) %}
+          0
+        {% else %}
+          keep
+        {% endif %}
+
+  - alias: Stop when the light is already right
+    variables:
+      level: "{{ (state_attr(light, 'brightness') or 0) / 2.55 }}"
+      has_level: "{{ state_attr(light, 'brightness') is not none }}"
+  - condition: template
+    value_template: >
+      {% if target == 'keep' %}
+        false
+      {% elif target == 0 %}
+        {{ light_on }}
+      {% else %}
+        {{ not light_on or (has_level and (level - target) | abs > brightness_tolerance) }}
+      {% endif %}
+
+  - alias: Send the command, and once more if the light does not react
+    variables:
+      started: "{{ now().timestamp() }}"
+  - repeat:
+      sequence:
+        - if:
+            - condition: template
+              value_template: "{{ target == 0 }}"
+          then:
+            - action: light.turn_off
+              continue_on_error: true
+              target:
+                entity_id: !input light
+          else:
+            - action: light.turn_on
+              continue_on_error: true
+              target:
+                entity_id: !input light
+              data: >
+                {{ dict(brightness_pct=target,
+                        **({'color_temp_kelvin': colour_temperature} if use_colour_temperature else {})) }}
+        - alias: Wait for the light to turn on or off
+          wait_template: "{{ is_state(light, 'off' if target == 0 else 'on') }}"
+          timeout: "{{ reaction_time }}"
+          continue_on_timeout: true
+        - alias: Wait for the brightness, unless the light is turned off again
+          wait_template: >
+            {{ not is_state(light, 'on') or state_attr(light, 'brightness') is none
+               or (state_attr(light, 'brightness') / 2.55 - target) | abs <= brightness_tolerance }}
+          timeout: "{{ reaction_time if target != 0 and wait.completed else 0.1 }}"
+          continue_on_timeout: true
+        - alias: Did it work, or did something else happen meanwhile?
+          variables:
+            reached: >
+              {% set now_level = state_attr(light, 'brightness') %}
+              {{ is_state(light, 'off') if target == 0 else
+                 is_state(light, 'on') and (now_level is none
+                 or (now_level / 2.55 - target) | abs <= brightness_tolerance) }}
+            overtaken: >
+              {% set now_light = states[light] %}
+              {{ (now_light.last_changed.timestamp() > started
+                  and not is_state(light, 'off' if target == 0 else 'on'))
+                 or (now_light.last_updated.timestamp() > started and now_light.context.id != context.id)
+                 or pause_when | select('is_state', 'on') | list | count > 0
+                 or (target == 0 and presence_sensors | select('is_state', 'on') | list | count > 0) }}
+            give_up: "{{ repeat.index >= attempts }}"
+        - alias: Report a light that does not react
+          if:
+            - condition: template
+              value_template: "{{ give_up and not reached and not overtaken }}"
+          then:
+            - action: system_log.write
+              data:
+                level: warning
+                logger: blueprints.presence_light
+                message: >
+                  {{ light }} did not react to a command from {{ this.entity_id }}
+                  ({{ reason }}, wanted {{ target }} %).
+      until:
+        - condition: template
+          value_template: "{{ reached or overtaken or give_up }}"

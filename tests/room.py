@@ -19,6 +19,7 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
+from homeassistant.core import CoreState
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -50,11 +51,13 @@ def install_blueprints(config_dir: Path) -> None:
     (target / "Blackshome").mkdir()
     for file in (REPO / "automation").glob("*/*.yaml"):
         shutil.copy(file, target / "HairingX" / file.name)
-    shutil.copy(fetch_blackshome(), target / "Blackshome" / "sensor-light.yaml")
+    # A link, as the file is large and every test has its own config folder.
+    (target / "Blackshome" / "sensor-light.yaml").symlink_to(fetch_blackshome())
 
 
 LIGHT = "light.lamp"
 MOTION = "binary_sensor.motion"
+MOTION_2 = "binary_sensor.motion_2"
 BUTTON = "binary_sensor.button"
 LUX = "sensor.lux"
 START = "2026-12-14 20:00:00+00:00"  # noon in the time zone of the tests
@@ -77,10 +80,13 @@ class Lamp(LightEntity):
         self._attr_brightness = 255
         self.commands: list[str] = []
         self.calls: list[tuple] = []  # (when, what, with which settings)
+        self.ignore = 0  # number of commands that get lost on the way
 
     async def async_turn_on(self, **kwargs) -> None:
         self.commands.append("on")
         self.calls.append((round(self.room.elapsed, 1), "on", kwargs))
+        if self._lost():
+            return
         self._attr_color_temp_kelvin = kwargs.get(ATTR_COLOR_TEMP_KELVIN, self._attr_color_temp_kelvin)
         self._attr_brightness = kwargs.get(ATTR_BRIGHTNESS, self._attr_brightness)
         self.set(True)
@@ -88,7 +94,17 @@ class Lamp(LightEntity):
     async def async_turn_off(self, **kwargs) -> None:
         self.commands.append("off")
         self.calls.append((round(self.room.elapsed, 1), "off", kwargs))
+        if self._lost():
+            return
         self.set(False)
+
+    def _lost(self) -> bool:
+        self.ignore -= 1
+        return self.ignore >= 0
+
+    def set_available(self, available: bool) -> None:
+        self._attr_available = available
+        self.async_write_ha_state()
 
     def set(self, on: bool) -> None:
         self._attr_is_on = on
@@ -99,12 +115,16 @@ class Lamp(LightEntity):
 class Room:
     """Drives the simulated hardware and the clock."""
 
-    def __init__(self, hass, freezer, daylight=5.0, lamp_lux=55.0, lux_lag=3.0):
+    def __init__(self, hass, freezer, daylight=5.0, lamp_lux=55.0, lux_lag=3.0, scripts=None, booting=False, lamp_on=False):
         self.hass, self.freezer = hass, freezer
         # Always the same clock, so a test gives the same result every time.
         freezer.move_to(START)
         self.daylight, self.lamp_lux, self.lux_lag = daylight, lamp_lux, lux_lag
         self.lamp = Lamp(self)
+        self.scripts = scripts or {}
+        self.lamp._attr_is_on = lamp_on
+        if booting:  # the test calls boot() when Home Assistant is ready
+            hass.set_state(CoreState.not_running)
         self._lux_due = None
         self.elapsed = 0.0
         self.log: list[tuple[float, str]] = []
@@ -121,27 +141,35 @@ class Room:
         )
         self.hass.states.async_set("sun.sun", "below_horizon", {"elevation": -20, "rising": False})
         self.hass.states.async_set(MOTION, "off")
+        self.hass.states.async_set(MOTION_2, "off")
         self.hass.states.async_set(BUTTON, "off")
         self.hass.states.async_set(LUX, str(self.daylight))
         assert await async_setup_component(self.hass, "light", {"light": {"platform": "test"}})
         await self.hass.async_block_till_done()
         # Everything a normal installation has loaded and a blueprint may call.
-        for domain in ("homeassistant", "scene", "script", "switch", "input_boolean", "timer"):
-            config = {"guests": None, "hold": None, "dynamic": None} if domain == "input_boolean" else {"lock": {"restore": True}} if domain == "timer" else {}
+        for domain in ("homeassistant", "system_log", "scene", "switch", "input_boolean", "timer"):
+            config = dict.fromkeys(("guests", "hold", "dynamic", "always", "pause")) if domain == "input_boolean" else {"lock": {"restore": True}} if domain == "timer" else {}
             assert await async_setup_component(self.hass, domain, {domain: config})
+        assert await async_setup_component(self.hass, "script", {"script": self.scripts})
         await self.hass.async_block_till_done()
         await self.add_automation(*pairs)
 
     async def add_automation(self, *pairs) -> None:
         configs = [
-            {"id": f"t{i}", "alias": f"t{i}", "use_blueprint": {"path": bp, "input": inp}}
-            for i, (bp, inp) in enumerate(pairs)
+            {"id": f"t{i}", "alias": f"t{i}"}
+            | (pair if isinstance(pair, dict) else {"use_blueprint": {"path": pair[0], "input": pair[1]}})
+            for i, pair in enumerate(pairs)
         ]
         assert await async_setup_component(self.hass, "automation", {"automation": configs})
         await self.settle()
         for i in range(len(pairs)):
             state = self.hass.states.get(f"automation.t{i}")
             assert state and state.state == "on", f"automation {i} did not load: {state}"
+
+    async def boot(self) -> None:
+        """Finish the start of Home Assistant, exactly as the real one does it."""
+        await self.hass.async_start()
+        await self.settle()
 
     def lamp_changed(self) -> None:
         self.log.append((round(self.elapsed, 2), "lamp on" if self.lamp.is_on else "lamp off"))
@@ -176,8 +204,17 @@ class Room:
             async_fire_time_changed(self.hass, dt_util.utcnow())
             await self.settle()
 
-    async def motion(self, on: bool) -> None:
-        self.hass.states.async_set(MOTION, "on" if on else "off")
+    async def motion(self, on: bool, sensor: str = MOTION) -> None:
+        await self.set_state(sensor, "on" if on else "off")
+
+    async def set_state(self, entity_id: str, state: str) -> None:
+        self.hass.states.async_set(entity_id, state)
+        await self.settle()
+
+    async def flag(self, name: str, on: bool) -> None:
+        """Switch one of the helpers that other automations use."""
+        service = "turn_on" if on else "turn_off"
+        await self.hass.services.async_call("input_boolean", service, {"entity_id": f"input_boolean.{name}"})
         await self.settle()
 
     async def set_daylight(self, lux: float) -> None:
